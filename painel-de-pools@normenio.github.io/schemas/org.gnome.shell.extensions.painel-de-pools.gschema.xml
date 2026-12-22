@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.painel-de-pools" path="/org/gnome/shell/extensions/painel-de-pools/">
+    <key name="wallet" type="s">
+      <default>''</default>
+      <summary>Endereço da carteira (0x…)</summary>
+    </key>
+    <key name="refresh-minutes" type="i">
+      <range min="1" max="120"/>
+      <default>5</default>
+      <summary>Intervalo de atualização, em minutos</summary>
+    </key>
+    <key name="source" type="s">
+      <choices>
+        <choice value="krystal"/>
+        <choice value="uniswap"/>
+      </choices>
+      <default>'krystal'</default>
+      <summary>Fonte dos dados: krystal ou uniswap (v3, direto da blockchain)</summary>
+    </key>
+    <key name="dashboard-url" type="s">
+      <default>'https://app.uniswap.org/positions'</default>
+      <summary>Endereço aberto pelo item "Abrir painel"</summary>
+    </key>
+  </schema>
+</schemalist>

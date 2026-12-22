@@ -1,0 +1,10 @@
+{
+  "uuid": "painel-de-pools@normenio.github.io",
+  "name": "Painel de Pools",
+  "description": "Mostra na barra superior as taxas a coletar das suas posições de liquidez, com um resumo (valor, ganho 24h, APR, alocação) e um cartão por posição.\n\nFonte dos dados, escolhida nas configurações: Uniswap v3 lida direto da blockchain (Ethereum, Arbitrum, Base, Optimism, Polygon, Avalanche e BNB Chain) ou a API pública da Krystal.\n\nPrivacidade: o endereço da carteira que você informar é enviado aos servidores RPC públicos da PublicNode (publicnode.com) ou à API da Krystal; os símbolos dos tokens são enviados à API da Binance para a cotação em dólar. O histórico usado nos gráficos fica só no seu computador.",
+  "shell-version": [
+    "46"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.painel-de-pools",
+  "url": "https://github.com/normenio/painel-de-pools"
+}

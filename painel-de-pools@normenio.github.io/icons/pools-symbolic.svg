@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <g fill="#bebebe">
+    <rect x="0" y="-0.85" width="6.36" height="1.7" transform="translate(1.5 12) rotate(-45)"/>
+    <rect x="0" y="-0.85" width="4.24" height="1.7" transform="translate(6 7.5) rotate(45)"/>
+    <rect x="0" y="-0.85" width="4.24" height="1.7" transform="translate(9 10.5) rotate(-45)"/>
+    <circle cx="1.5" cy="12" r="0.85"/>
+    <circle cx="6" cy="7.5" r="0.85"/>
+    <circle cx="9" cy="10.5" r="0.85"/>
+    <path d="M14.5 4.5 L13.23 8.89 L10.11 5.77 Z"/>
+  </g>
+</svg>
