@@ -20,7 +20,21 @@
     </key>
     <key name="dashboard-url" type="s">
       <default>'https://app.uniswap.org/positions'</default>
-      <summary>Endereço aberto pelo item "Abrir painel"</summary>
+      <summary>Endereço aberto pelo botão "Abrir painel"</summary>
+    </key>
+    <key name="language" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="pt"/>
+        <choice value="en"/>
+        <choice value="es"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Idioma (auto = o do sistema)</summary>
+    </key>
+    <key name="animate" type="b">
+      <default>true</default>
+      <summary>Animar o ícone da barra quando o valor mudar</summary>
     </key>
   </schema>
 </schemalist>

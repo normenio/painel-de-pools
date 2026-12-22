@@ -16,14 +16,25 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
+import {setLanguage, locale, tr} from './i18n.js';
 import {httpJSON} from './net.js';
 import {fetchUniswap} from './uniswap.js';
 import {addPoint, hourly, summary, positionDay, DAY} from './stats.js';
 
 const API = 'https://api.krystal.app/all';
 const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
-const usd = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol'});
+
+// Formatos de número no idioma em uso, refeitos por applyLanguage().
+let usd, num, pct;
 const fmt = v => usd.format(v || 0);
+const countText = n => n === 1 ? tr('countOne') : tr('countMany', {n});
+
+function applyLanguage(choice) {
+    setLanguage(choice);
+    usd = new Intl.NumberFormat(locale(), {style: 'currency', currency: 'USD', currencyDisplay: 'narrowSymbol'});
+    num = new Intl.NumberFormat(locale(), {maximumSignificantDigits: 5});
+    pct = new Intl.NumberFormat(locale(), {maximumFractionDigits: 2});
+}
 
 // Cache da leitura da Uniswap (posições já fechadas etc.), guardado entre sessões.
 const CACHE_FILE = GLib.build_filenamev([GLib.get_user_cache_dir(), 'painel-de-pools', 'uniswap.json']);
@@ -64,9 +75,7 @@ async function saveJSON(path, obj, cancellable) {
 const STABLES = new Set(['USDC', 'USDT', 'USDT0', 'USDC.E', 'DAI', 'BUSD', 'USDBC', 'FDUSD', 'USDE', 'USDS',
     'PYUSD', 'TUSD', 'LUSD', 'FRAX']);
 const isStable = s => STABLES.has(s.toUpperCase().replace('₮', 'T'));
-const num = new Intl.NumberFormat('pt-BR', {maximumSignificantDigits: 5});
-const pct = new Intl.NumberFormat('pt-BR', {maximumFractionDigits: 2});
-const GREEN = '#57e389', RED = '#ff7b63';
+const GREEN = '#57e389', RED = '#ff7b63', AMBER = '#f5c04a';
 // Cores em RGBA de 0 a 1, para o cairo.
 const rgba = (h, a = 1) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).concat(a);
 const BLUE = rgba('#3584e4'), TEAL = rgba('#26a269');
@@ -95,7 +104,8 @@ const sumQ = arr => (arr || []).reduce((s, a) => s + (a?.quotes?.usd?.value || 0
 
 const PoolsIndicator = GObject.registerClass(
 class PoolsIndicator extends PanelMenu.Button {
-    constructor(ext) {
+    // saved: cache e histórico já carregados, ao refazer o indicador em outro idioma.
+    constructor(ext, saved = null) {
         super(0.0, 'Painel de Pools');
         this._ext = ext;
         this._settings = ext.getSettings();
@@ -103,20 +113,25 @@ class PoolsIndicator extends PanelMenu.Button {
         this._cancellable = null;
         this._timerId = 0;
         this._ioCancellable = new Gio.Cancellable();
-        this._uniCache = {};
-        this._hist = {};
+        this._uniCache = saved?.cache ?? {};
+        this._hist = saved?.hist ?? {};
+        this._status = '';
+        this._hint = '';
         // Cache e histórico são lidos sem bloquear; a primeira atualização espera por eles.
-        this._loaded = Promise.all([loadJSON(CACHE_FILE, this._ioCancellable), loadJSON(HIST_FILE, this._ioCancellable)])
+        this._loaded = saved ? Promise.resolve() : Promise.all([loadJSON(CACHE_FILE, this._ioCancellable), loadJSON(HIST_FILE, this._ioCancellable)])
             .then(([cache, hist]) => {
                 this._uniCache = cache;
                 this._hist = hist;
             });
 
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
-        box.add_child(new St.Icon({
+        this._icon = new St.Icon({
             gicon: Gio.icon_new_for_string(`${ext.path}/icons/pools-symbolic.svg`),
             style_class: 'system-status-icon',
-        }));
+        });
+        box.add_child(this._icon);
+        this._shown = null;
+        this._hopId = 0;
         this._label = new St.Label({text: '…', y_align: Clutter.ActorAlign.CENTER});
         box.add_child(this._label);
         this.add_child(box);
@@ -134,16 +149,17 @@ class PoolsIndicator extends PanelMenu.Button {
     }
 
     _buildMenu() {
-        const item = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        const box = new St.BoxLayout({vertical: true, x_expand: true, style: 'min-width: 440px; spacing: 8px;'});
-        item.add_child(box);
-        this.menu.addMenuItem(item);
+        // Seção, e não um item inativo: o tema acinzentaria todos os textos.
+        const section = new PopupMenu.PopupMenuSection();
+        const box = new St.BoxLayout({vertical: true, x_expand: true, style: 'min-width: 440px; spacing: 8px; padding: 4px 12px;'});
+        section.actor.add_child(box);
+        this.menu.addMenuItem(section);
 
         // Abas: Resumo (indicadores, projeção, alocação) e Posições (cartões).
         const tabs = new St.BoxLayout({style: 'spacing: 6px;'});
         this._pages = {};
         this._tabButtons = {};
-        for (const [key, text] of [['resumo', 'Resumo'], ['posicoes', 'Posições']]) {
+        for (const [key, text] of [['resumo', tr('summary')], ['posicoes', tr('positions')]]) {
             const b = new St.Button({label: text, can_focus: true, x_expand: true,
                 style_class: 'button', style: 'padding: 4px 10px;'});
             b.connect('clicked', () => this._showPage(key));
@@ -191,31 +207,31 @@ class PoolsIndicator extends PanelMenu.Button {
             t.t.add_child(t.sub);
             return a;
         };
-        this._tValue = tile(0, 'Valor total');
+        this._tValue = tile(0, tr('totalValue'));
         this._gValue = graph(this._tValue, a => this._drawLine(a, 'v', [0.96, 0.42, 0.42]));
-        this._tFees = tile(0, 'Taxas a coletar');
+        this._tFees = tile(0, tr('feesToCollect'));
         this._gFees = graph(this._tFees, a => this._drawLine(a, 'f', [0.34, 0.89, 0.54]));
-        this._tGain = tile(1, 'Ganho 24h');
+        this._tGain = tile(1, tr('gain24h'));
         this._gGain = graph(this._tGain, a => this._drawBars(a));
-        this._tApr = tile(1, 'APR atual');
+        this._tApr = tile(1, tr('currentApr'));
         this._tApr.t.add_child(this._tApr.sub);
-        this._tRange = tile(2, 'Em range');
+        this._tRange = tile(2, tr('inRange'));
         this._dots = new St.BoxLayout({style: 'spacing: 4px; margin: 4px 0;'});
         this._tRange.t.add_child(this._dots);
         this._tRange.t.add_child(this._tRange.sub);
-        this._tProj = tile(2, 'Rende por mês');
+        this._tProj = tile(2, tr('perMonth'));
         this._tProj.t.add_child(this._tProj.sub);
 
         // Alocação por pool: rosca com o total no meio e a legenda ao lado.
         const alloc = new St.BoxLayout({vertical: true, style: `${CARD} spacing: 6px;`});
-        alloc.add_child(dim(new St.Label({text: 'Alocação por pool', style: 'font-size: 0.85em;'})));
+        alloc.add_child(dim(new St.Label({text: tr('allocation'), style: 'font-size: 0.85em;'})));
         const ab = new St.BoxLayout({style: 'spacing: 12px;'});
         const donutBox = new St.Widget({layout_manager: new Clutter.BinLayout(), style: 'width: 120px; height: 120px;'});
         this._donut = new St.DrawingArea({style: 'width: 120px; height: 120px;'});
         this._donutId = this._donut.connect('repaint', a => this._drawDonut(a));
         donutBox.add_child(this._donut);
         const center = new St.BoxLayout({vertical: true, x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
-        center.add_child(dim(new St.Label({text: 'Total', style: 'font-size: 0.8em;', x_align: Clutter.ActorAlign.CENTER})));
+        center.add_child(dim(new St.Label({text: tr('total'), style: 'font-size: 0.8em;', x_align: Clutter.ActorAlign.CENTER})));
         this._donutTotal = new St.Label({text: '—', style: 'font-weight: bold;', x_align: Clutter.ActorAlign.CENTER});
         center.add_child(this._donutTotal);
         this._donutCount = dim(new St.Label({text: '', style: 'font-size: 0.8em;', x_align: Clutter.ActorAlign.CENTER}));
@@ -231,20 +247,99 @@ class PoolsIndicator extends PanelMenu.Button {
         this._cards = new St.BoxLayout({vertical: true, style: 'spacing: 6px; padding-right: 10px;'});
         this._pages.posicoes = scrollOf(this._cards);
 
-        this._statusLabel = dim(new St.Label({text: '', style: 'font-size: 0.85em;'}));
-        this._statusLabel.clutter_text.line_wrap = true;
-        box.add_child(this._statusLabel);
+        // Avisos (erro, rede sem resposta, token sem cotação): só aparecem quando há algum.
+        this._notes = new St.Label({style_class: 'pools-dim', visible: false});
+        this._notes.clutter_text.line_wrap = true;
+        box.add_child(this._notes);
+
+        // Rodapé: situação à esquerda e ações em ícones à direita.
+        const footer = new St.BoxLayout({style_class: 'pools-footer'});
+        this._info = new St.Label({style_class: 'pools-dim', x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        footer.add_child(this._info);
+        const action = (icon, title, fn) => {
+            const button = new St.Button({
+                style_class: 'pools-action', can_focus: true, track_hover: true, accessible_name: title,
+                child: new St.Icon({icon_name: icon, icon_size: 16}),
+            });
+            button.connect('clicked', fn);
+            // Com o mouse ou o foco no ícone, o nome da ação ocupa o lugar da situação.
+            const sync = () => {
+                if (button.hover || button.has_key_focus())
+                    this._hint = title;
+                else if (this._hint === title)
+                    this._hint = '';
+                this._renderInfo();
+            };
+            button.connect('notify::hover', sync);
+            button.connect('key-focus-in', sync);
+            button.connect('key-focus-out', sync);
+            footer.add_child(button);
+        };
+        action('view-refresh-symbolic', tr('refresh'), () => {
+            this._hint = '';
+            this._refresh();
+        });
+        action('web-browser-symbolic', tr('openDashboard'), () => {
+            const url = this._settings.get_string('dashboard-url').trim();
+            this.menu.close();
+            if (url)
+                Gio.AppInfo.launch_default_for_uri(url, global.create_app_launch_context(0, -1));
+        });
+        action('emblem-system-symbolic', tr('settings'), () => {
+            this.menu.close();
+            this._ext.openPreferences();
+        });
+        box.add_child(footer);
 
         this._showPage('resumo');
+    }
 
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        this.menu.addAction('Atualizar agora', () => this._refresh());
-        this.menu.addAction('Abrir painel', () => {
-            const url = this._settings.get_string('dashboard-url').trim();
-            if (url)
-                Gio.AppInfo.launch_default_for_uri(url, null);
+    // Compara com o último valor mostrado, da mesma carteira e fonte, e anima se o
+    // número da barra mudou: verde se subiu, amarelo se caiu (ex.: após a coleta).
+    _announce(who, total) {
+        const last = this._shown;
+        this._shown = {who, total};
+        if (last?.who !== who || fmt(last.total) === fmt(total) || !this._settings.get_boolean('animate'))
+            return;
+        this._hop(total > last.total ? GREEN : AMBER);
+    }
+
+    // Quatro pulinhos cada vez menores, em cerca de 2 s. Usa um temporizador, e não
+    // ease(), para funcionar também com as animações do sistema desligadas.
+    _hop(color) {
+        this._stopHop();
+        this._icon.style = `color: ${color};`;
+        const start = GLib.get_monotonic_time();
+        this._hopId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 33, () => {
+            const p = (GLib.get_monotonic_time() - start) / 2e6;
+            if (p >= 1) {
+                this._hopId = 0;
+                this._stopHop();
+                return GLib.SOURCE_REMOVE;
+            }
+            this._icon.translation_y = -7 * (1 - p) * Math.abs(Math.sin(p * 4 * Math.PI));
+            return GLib.SOURCE_CONTINUE;
         });
-        this.menu.addAction('Configurações', () => this._ext.openPreferences());
+    }
+
+    _stopHop() {
+        if (this._hopId) {
+            GLib.source_remove(this._hopId);
+            this._hopId = 0;
+        }
+        this._icon.translation_y = 0;
+        this._icon.style = null;
+    }
+
+    _setStatus(status, notes = []) {
+        this._status = status;
+        this._notes.text = notes.join('\n');
+        this._notes.visible = notes.length > 0;
+        this._renderInfo();
+    }
+
+    _renderInfo() {
+        this._info.text = this._hint || this._status;
     }
 
     _showPage(key) {
@@ -361,7 +456,7 @@ class PoolsIndicator extends PanelMenu.Button {
         if (r.id)
             name.add_child(dim(label(`#${r.id}`, 'font-size: 0.85em;')));
         name.x_expand = true;
-        const chip = label(r.inRange ? 'Em range' : 'Fora do range',
+        const chip = label(r.inRange ? tr('inRange') : tr('outOfRange'),
             `font-size: 0.8em; font-weight: bold; padding: 2px 8px; border-radius: 99px; color: ${r.inRange ? GREEN : RED};` +
             `background-color: ${r.inRange ? 'rgba(87, 227, 137, 0.15)' : 'rgba(255, 123, 99, 0.15)'};`);
         card.add_child(row(name, chip));
@@ -371,12 +466,12 @@ class PoolsIndicator extends PanelMenu.Button {
         // Valor da posição e, quando a fonte informa, o depositado e o resultado.
         const hero = new St.BoxLayout({style: 'margin-top: 4px;'});
         const left = new St.BoxLayout({vertical: true, x_expand: true});
-        left.add_child(dim(label('Valor da posição', 'font-size: 0.85em;')));
+        left.add_child(dim(label(tr('positionValue'), 'font-size: 0.85em;')));
         left.add_child(label(fmt(r.value), 'font-size: 1.6em; font-weight: bold;'));
         hero.add_child(left);
         if (typeof r.deposited === 'number') {
             const right = new St.BoxLayout({vertical: true});
-            right.add_child(dim(label('Depositado', 'font-size: 0.85em;', )));
+            right.add_child(dim(label(tr('deposited'), 'font-size: 0.85em;')));
             right.add_child(label(fmt(r.deposited), 'font-weight: bold;'));
             if (typeof r.pnl === 'number') {
                 right.add_child(label(`${r.pnl >= 0 ? '▲ +' : '▼ '}${fmt(r.pnl)}${typeof r.roi === 'number' ? `  ${r.roi >= 0 ? '+' : ''}${pct.format(r.roi)}%` : ''}`,
@@ -407,16 +502,17 @@ class PoolsIndicator extends PanelMenu.Button {
                 t.add_child(dim(label(sub, 'font-size: 0.75em;')));
             tiles.add_child(t);
         };
-        mini('Pendentes', fmt(r.pending), typeof r.feesTotal === 'number' ? `Total ${fmt(r.feesTotal)}` : 'a coletar', GREEN);
+        mini(tr('pending'), fmt(r.pending), typeof r.feesTotal === 'number' ? tr('totalOf', {value: fmt(r.feesTotal)}) : tr('toCollect'), GREEN);
         if (r.day == null)
-            mini('Ganho 24h', '—', 'coletando dados…');
+            mini(tr('gain24h'), '—', tr('collecting'));
         else
-            mini('Ganho 24h', fmt(r.day), `APR 24h ${pct.format(r.value > 0 ? r.day * 365 / r.value * 100 : 0)}%${r.dayPartial ? ' (est.)' : ''}`);
+            mini(tr('gain24h'), fmt(r.day), tr('apr24h', {pct: pct.format(r.value > 0 ? r.day * 365 / r.value * 100 : 0)}) +
+                (r.dayPartial ? ` ${tr('estimatedShort')}` : ''));
         if (typeof r.days === 'number' && typeof r.deposited === 'number' && r.deposited > 0 && typeof r.feesTotal === 'number') {
-            mini('APR médio', `${pct.format(r.feesTotal / r.deposited / r.days * 365 * 100)}%`,
-                `em ${pct.format(r.days)} dias`);
+            mini(tr('averageApr'), `${pct.format(r.feesTotal / r.deposited / r.days * 365 * 100)}%`,
+                tr('inDays', {n: pct.format(r.days)}));
         } else {
-            mini('Rende no mês', r.day == null ? '—' : fmt(r.day * 30), r.day == null ? '' : 'no ritmo de 24h');
+            mini(tr('monthYield'), r.day == null ? '—' : fmt(r.day * 30), r.day == null ? '' : tr('pace24h'));
         }
         card.add_child(tiles);
         return card;
@@ -435,14 +531,14 @@ class PoolsIndicator extends PanelMenu.Button {
     async _refresh() {
         const addr = this._settings.get_string('wallet').trim();
         if (!ADDR_RE.test(addr)) {
-            this._label.text = 'Configurar';
-            this._statusLabel.text = 'Informe a carteira em Configurações.';
+            this._label.text = tr('configure');
+            this._setStatus(tr('enterWallet'));
             return;
         }
 
         this._cancellable?.cancel();
         const cancellable = this._cancellable = new Gio.Cancellable();
-        this._statusLabel.text = 'Atualizando…';
+        this._setStatus(tr('updating'));
         await this._loaded;
         if (cancellable.is_cancelled())
             return;
@@ -455,17 +551,19 @@ class PoolsIndicator extends PanelMenu.Button {
                 saveJSON(CACHE_FILE, this._uniCache, this._ioCancellable);
                 rows = r.rows;
                 if (r.failed.length)
-                    notes.push(`sem resposta: ${r.failed.join(', ')}`);
+                    notes.push(tr('noResponse', {list: r.failed.join(', ')}));
                 if (r.unpriced.length)
-                    notes.push(`sem cotação: ${r.unpriced.join(', ')}`);
+                    notes.push(tr('noPrice', {list: r.unpriced.join(', ')}));
             } else {
                 rows = await this._fetchKrystal(addr, cancellable);
             }
+            if (cancellable.is_cancelled())
+                return;
             this._show(rows, source === 'uniswap' ? 'Uniswap v3' : 'Krystal', notes);
         } catch (e) {
             if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED) || cancellable.is_cancelled())
                 return;
-            this._statusLabel.text = `Falha ao atualizar: ${e.message}`;
+            this._setStatus(tr('updateFailed'), [e.message]);
             if (this._label.text === '…')
                 this._label.text = '—';
         }
@@ -508,6 +606,7 @@ class PoolsIndicator extends PanelMenu.Button {
         // Histórico (por carteira e fonte) e números calculados a partir dele.
         const now = Date.now();
         const who = `${this._settings.get_string('wallet').trim().toLowerCase()}:${sourceName}`;
+        this._announce(who, total);
         addPoint(this._hist, who, {t: now, f: total, v: value,
             p: Object.fromEntries(rows.map(r => [`${r.chain}:${r.id}`, r.pending]))});
         for (const r of rows) {
@@ -523,18 +622,19 @@ class PoolsIndicator extends PanelMenu.Button {
 
         this._tValue.v.text = fmt(value);
         this._tValue.sub.text = st?.valueChange != null && st.span >= 3600 * 1000
-            ? `${signed(st.valueChange)} em ${st.span >= DAY ? `${days} d` : `${Math.round(st.span / 3600000)} h`}` : '';
+            ? tr('change', {change: signed(st.valueChange),
+                period: st.span >= DAY ? `${days} d` : `${Math.round(st.span / 3600000)} h`}) : '';
         this._tFees.v.text = fmt(total);
-        this._tFees.sub.text = `${rows.length} posições`;
+        this._tFees.sub.text = countText(rows.length);
         this._tGain.v.text = st ? fmt(st.day) : '—';
-        this._tGain.sub.text = !st ? 'coletando dados…'
-            : st.partial ? `estimado (${Math.round(st.span / 3600000)} h de histórico)`
-                : st.yesterday != null ? `ontem ${fmt(st.yesterday)}` : 'últimas 24 h';
+        this._tGain.sub.text = !st ? tr('collecting')
+            : st.partial ? tr('estimatedFrom', {n: Math.round(st.span / 3600000)})
+                : st.yesterday != null ? tr('yesterday', {value: fmt(st.yesterday)}) : tr('last24h');
         this._tApr.v.text = st ? `${pct.format(st.apr)}%` : '—';
-        this._tApr.sub.text = 'ganho 24h anualizado';
+        this._tApr.sub.text = tr('annualized');
         this._tRange.v.text = `${inRange}/${rows.length}`;
-        this._tRange.v.style = `font-size: 1.3em; font-weight: bold; color: ${inRange === rows.length ? GREEN : '#f5c04a'};`;
-        this._tRange.sub.text = `${rows.length - inRange} fora`;
+        this._tRange.v.style = `font-size: 1.3em; font-weight: bold; color: ${inRange === rows.length ? GREEN : AMBER};`;
+        this._tRange.sub.text = tr('countOut', {n: rows.length - inRange});
         this._dots.destroy_all_children();
         for (const r of rows) {
             this._dots.add_child(new St.Widget({style:
@@ -542,15 +642,16 @@ class PoolsIndicator extends PanelMenu.Button {
         }
         this._tProj.v.text = st ? fmt(st.perMonth) : '—';
         this._tProj.v.style = `font-size: 1.3em; font-weight: bold; color: ${GREEN};`;
-        this._tProj.sub.text = st ? `${fmt(st.perDay)}/dia · ${fmt(st.perYear)}/ano${st.span >= DAY
-            ? ` · média de ${days} d` : ' · estimado'}` : 'coletando dados…';
+        this._tProj.sub.text = !st ? tr('collecting')
+            : `${tr('projection', {day: fmt(st.perDay), year: fmt(st.perYear)})} · ${
+                st.span >= DAY ? tr('averageOf', {n: days}) : tr('estimated')}`;
         for (const a of [this._gValue, this._gFees, this._gGain])
             a.queue_repaint();
 
         // Alocação: maiores primeiro.
         this._rows = [...rows].sort((x, y) => y.value - x.value);
         this._donutTotal.text = fmt(value);
-        this._donutCount.text = `${rows.length} posições`;
+        this._donutCount.text = countText(rows.length);
         this._donut.queue_repaint();
         this._legend.destroy_all_children();
         this._rows.forEach((r, i) => {
@@ -585,23 +686,24 @@ class PoolsIndicator extends PanelMenu.Button {
 
         this._cards.destroy_all_children();
         if (!list.length)
-            this._cards.add_child(dim(new St.Label({text: 'Nenhuma posição aberta.'})));
+            this._cards.add_child(dim(new St.Label({text: tr('noPositions')})));
         for (const g of list) {
             const h = new St.BoxLayout({style: 'margin-top: 4px;'});
             h.add_child(new St.Label({text: g.chain, x_expand: true, style: 'font-weight: bold;'}));
-            h.add_child(dim(new St.Label({text: `${fmt(g.value)} · taxas ${fmt(g.pending)}`, style: 'font-size: 0.9em;'})));
+            h.add_child(dim(new St.Label({text: tr('groupFees', {value: fmt(g.value), fees: fmt(g.pending)}), style: 'font-size: 0.9em;'})));
             this._cards.add_child(h);
             for (const r of g.ps)
                 this._cards.add_child(this._card(r));
         }
 
         const hhmm = GLib.DateTime.new_now_local().format('%H:%M');
-        this._statusLabel.text = [`${sourceName} · atualizado às ${hhmm}`, ...notes].join('\n');
+        this._setStatus(tr('updated', {source: sourceName, time: hhmm}), notes);
     }
 
     destroy() {
         this._cancellable?.cancel();
         this._ioCancellable.cancel();
+        this._stopHop();
         if (this._donutId) {
             this._donut.disconnect(this._donutId);
             this._donutId = 0;
@@ -621,11 +723,30 @@ class PoolsIndicator extends PanelMenu.Button {
 
 export default class PainelDePoolsExtension extends Extension {
     enable() {
+        this._settings = this.getSettings();
+        this._languageId = this._settings.connect('changed::language', () => this._rebuild());
+        applyLanguage(this._settings.get_string('language'));
         this._indicator = new PoolsIndicator(this);
         Main.panel.addToStatusArea(this.uuid, this._indicator);
     }
 
+    // Troca de idioma: refaz o indicador no mesmo lugar, mantendo cache e histórico.
+    async _rebuild() {
+        const old = this._indicator;
+        await old._loaded;
+        if (this._indicator !== old)
+            return; // desativada (ou já refeita) enquanto os arquivos carregavam
+        const {container, _uniCache: cache, _hist: hist} = old;
+        const position = container.get_parent()?.get_children().indexOf(container) ?? 0;
+        old.destroy();
+        applyLanguage(this._settings.get_string('language'));
+        this._indicator = new PoolsIndicator(this, {cache, hist});
+        Main.panel.addToStatusArea(this.uuid, this._indicator, Math.max(0, position));
+    }
+
     disable() {
+        this._settings.disconnect(this._languageId);
+        this._settings = null;
         this._indicator?.destroy();
         this._indicator = null;
     }

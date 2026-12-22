@@ -1,0 +1,4 @@
+.pools-footer { spacing: 6px; }
+.pools-dim { font-size: 0.85em; color: rgba(140, 148, 154, 1); }
+.pools-action { padding: 7px; border-radius: 99px; background-color: rgba(127, 127, 127, 0.12); }
+.pools-action:hover, .pools-action:focus { background-color: rgba(127, 127, 127, 0.35); }

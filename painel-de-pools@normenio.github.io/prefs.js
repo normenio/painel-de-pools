@@ -1,59 +1,94 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Adw from 'gi://Adw';
+import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {LANGUAGES, setLanguage, tr} from './i18n.js';
+
+// Valor no schema, nome e chave da explicação.
 const SOURCES = [
-    ['krystal', 'Krystal', 'API pública da Krystal: várias redes e protocolos, já em dólar.'],
-    ['uniswap', 'Uniswap v3', 'Direto da blockchain, em todas as redes suportadas; cotação pela Binance.'],
+    ['krystal', 'Krystal', 'prefsKrystalHint'],
+    ['uniswap', 'Uniswap v3', 'prefsUniswapHint'],
 ];
 
 export default class PainelDePoolsPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+        window._settings = settings;
+        let page = null, idle = 0;
+        // Ao trocar o idioma, a página é refeita já traduzida.
+        const build = () => {
+            setLanguage(settings.get_string('language'));
+            if (page)
+                window.remove(page);
+            page = this._page(settings);
+            window.add(page);
+        };
+        build();
+        const id = settings.connect('changed::language', () => {
+            // Espera o seletor fechar antes de trocar a página que o contém.
+            idle ||= GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                idle = 0;
+                build();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        window.connect('close-request', () => {
+            settings.disconnect(id);
+            if (idle)
+                GLib.source_remove(idle);
+            return false;
+        });
+    }
+
+    _page(settings) {
         const page = new Adw.PreferencesPage();
 
-        const group = new Adw.PreferencesGroup({
-            title: 'Painel de Pools',
-            description: 'Taxas a coletar das posições abertas.',
-        });
-
-        const wallet = new Adw.EntryRow({title: 'Endereço da carteira (0x…)'});
+        const data = new Adw.PreferencesGroup({title: tr('prefsData')});
+        const wallet = new Adw.EntryRow({title: tr('prefsWallet')});
         settings.bind('wallet', wallet, 'text', Gio.SettingsBindFlags.DEFAULT);
-        group.add(wallet);
+        data.add(wallet);
 
         const source = new Adw.ComboRow({
-            title: 'Fonte dos dados',
+            title: tr('prefsSource'),
             model: Gtk.StringList.new(SOURCES.map(s => s[1])),
+            selected: Math.max(0, SOURCES.findIndex(s => s[0] === settings.get_string('source'))),
         });
-        const syncSource = () => {
-            const i = Math.max(0, SOURCES.findIndex(s => s[0] === settings.get_string('source')));
-            if (source.selected !== i)
-                source.selected = i;
-            source.subtitle = SOURCES[i][2];
-        };
-        syncSource();
+        const explain = () => (source.subtitle = tr(SOURCES[source.selected][2]));
+        explain();
         source.connect('notify::selected', () => {
             settings.set_string('source', SOURCES[source.selected][0]);
+            explain();
         });
-        const ids = [settings.connect('changed::source', syncSource)];
-        group.add(source);
+        data.add(source);
 
         const refresh = Adw.SpinRow.new_with_range(1, 120, 1);
-        refresh.title = 'Atualizar a cada (minutos)';
+        refresh.title = tr('prefsRefresh');
         settings.bind('refresh-minutes', refresh, 'value', Gio.SettingsBindFlags.DEFAULT);
-        group.add(refresh);
+        data.add(refresh);
 
-        const url = new Adw.EntryRow({title: 'Endereço do painel (item "Abrir painel")'});
+        const url = new Adw.EntryRow({title: tr('prefsDashboard')});
         settings.bind('dashboard-url', url, 'text', Gio.SettingsBindFlags.DEFAULT);
-        group.add(url);
+        data.add(url);
+        page.add(data);
 
-        page.add(group);
+        const codes = ['auto', ...Object.keys(LANGUAGES)];
+        const appearance = new Adw.PreferencesGroup({title: tr('prefsAppearance')});
+        const language = new Adw.ComboRow({
+            title: tr('prefsLanguage'),
+            model: Gtk.StringList.new([tr('prefsSystem'), ...Object.values(LANGUAGES)]),
+            selected: codes.indexOf(settings.get_string('language')),
+        });
+        language.connect('notify::selected', () => settings.set_string('language', codes[language.selected]));
+        appearance.add(language);
 
-        window.connect('close-request', () => ids.forEach(id => settings.disconnect(id)));
-
-        window.add(page);
+        const animate = new Adw.SwitchRow({title: tr('prefsAnimate'), subtitle: tr('prefsAnimateHint')});
+        settings.bind('animate', animate, 'active', Gio.SettingsBindFlags.DEFAULT);
+        appearance.add(animate);
+        page.add(appearance);
+        return page;
     }
 }

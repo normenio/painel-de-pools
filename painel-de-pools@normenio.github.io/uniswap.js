@@ -4,6 +4,7 @@
 // que devolve exatamente o que seria coletado. Nada é assinado nem enviado.
 // Cotações em dólar: Binance (par XXXUSDT); stablecoins valem 1.
 
+import {tr} from './i18n.js';
 import {httpJSON} from './net.js';
 
 const NPM = '0xC36442b4a4522E871399CD717aBDD847Ab11FE88';
@@ -71,12 +72,12 @@ async function chainPositions(session, key, owner, cancellable, tokens, st, full
                 ({jsonrpc: '2.0', id: j, method: 'eth_call', params: [{to, data, ...(from ? {from} : {})}, 'latest']}));
             const res = await httpJSON(session, net.rpc, {body, cancellable});
             if (!Array.isArray(res))
-                throw new Error(`${net.name}: ${res?.error?.message || 'resposta inesperada do RPC'}`);
+                throw new Error(`${net.name}: ${res?.error?.message || tr('rpcUnexpected')}`);
             const byId = new Map(res.map(r => [r.id, r]));
             part.forEach((_, j) => {
                 const r = byId.get(j);
                 if (!r || r.error)
-                    throw new Error(`${net.name}: ${r?.error?.message || 'erro no RPC'}`);
+                    throw new Error(`${net.name}: ${r?.error?.message || tr('rpcError')}`);
                 out.push(r.result);
             });
         }
@@ -225,7 +226,7 @@ export async function fetchUniswap(session, owner, cancellable, cache = {}) {
     if (full && per.every(r => r.status === 'fulfilled'))
         cache.fullAt = Date.now();
     if (cancellable?.is_cancelled())
-        throw per.find(r => r.status === 'rejected')?.reason ?? new Error('cancelado');
+        throw per.find(r => r.status === 'rejected')?.reason ?? new Error('cancelled');
 
     const all = [], failed = [];
     per.forEach((r, i) => (r.status === 'fulfilled' ? all.push(...r.value) : failed.push(NETWORKS[keys[i]].name)));
