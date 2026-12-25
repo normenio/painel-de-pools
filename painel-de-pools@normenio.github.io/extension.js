@@ -106,7 +106,7 @@ const PoolsIndicator = GObject.registerClass(
 class PoolsIndicator extends PanelMenu.Button {
     // saved: cache e histórico já carregados, ao refazer o indicador em outro idioma.
     constructor(ext, saved = null) {
-        super(0.0, 'Painel de Pools');
+        super(0.5, 'Painel de Pools');
         this._ext = ext;
         this._settings = ext.getSettings();
         this._session = new Soup.Session({timeout: 30});
